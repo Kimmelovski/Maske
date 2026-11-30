@@ -340,7 +340,7 @@ const views = {
       ? `<div class="card flush">
           ${excluded
             .map(
-              (it) => `<div class="crow xrow" data-name="${esc((it.name + ' ' + it.sku).toLowerCase())}" ${ui.showExcluded ? '' : 'hidden data-hide'}>
+              (it) => `<div class="crow xrow" data-row="${esc(it.sku)}" data-name="${esc((it.name + ' ' + it.sku).toLowerCase())}" ${ui.showExcluded ? '' : 'hidden data-hide'}>
                 <div class="cname">${esc(it.name)}<div class="muted small">${it.active === false ? 'inaktiv' : 'merket som utstyr'} · i ${n(it)} av ${freq.total} ordrer</div></div>
                 <button class="btn small" data-act="go" data-to="#/vare/${esc(it.sku)}">Endre</button>
               </div>`
@@ -363,9 +363,13 @@ const views = {
         <div class="progress"><div style="width:${(done / total) * 100}%"></div></div>
         <div class="small muted" id="countProgress">${done} av ${core.length} varer talt</div>
       </div>
-      <input class="search" type="search" placeholder="Finner du ikke varen? Søk her" data-input="countFilter">
-      ${body}
-      ${excludedHtml}
+      <input class="search" type="search" placeholder="Søk etter vare" data-input="countFilter" autocomplete="off">
+      <div class="card flush" id="countResults" hidden></div>
+      <p class="pad muted" id="countNoHits" hidden>Ingen varer passer søket.</p>
+      <div id="countBody">
+        ${body}
+        ${excludedHtml}
+      </div>
       <button class="btn primary block" data-act="go" data-to="#/bestill">Ferdig – se bestillingsforslag</button>`;
   },
 
@@ -551,7 +555,7 @@ const views = {
           (it) => {
             const st = itemStats(state, it.sku);
             const p = lastPrice(state, it.sku);
-            return `<li data-name="${esc((it.name + ' ' + it.sku + ' ' + (it.category || '')).toLowerCase())}" class="${it.active === false ? 'inactive' : ''}"><button class="link" data-act="go" data-to="#/vare/${esc(it.sku)}"><b>${esc(it.name)}</b><span class="muted small">${esc(it.sku)} · ${
+            return `<li data-name="${esc((it.name + ' ' + it.sku).toLowerCase())}" class="${it.active === false ? 'inactive' : ''}"><button class="link" data-act="go" data-to="#/vare/${esc(it.sku)}"><b>${esc(it.name)}</b><span class="muted small">${esc(it.sku)} · ${
               st.effRate != null ? `${fmtNum(perWeek(st.effRate), 1)} ${esc(unitOf(it))}/uke` : 'ukjent forbruk'
             }${it.consumable === false ? ' · utstyr' : ''}${st.boosted ? ' · <span class="danger">går tomt</span>' : ''}</span></button><span class="num">${p != null ? money(p, 2) : ''}</span></li>`;
           },
@@ -1017,23 +1021,77 @@ document.addEventListener('change', (e) => {
   if (el && changes[el.dataset.chg]) changes[el.dataset.chg](el, e);
 });
 document.addEventListener('input', (e) => {
-  if (e.target.dataset.input === 'countFilter') {
-    // Søk i hele tellingen, også skjulte varer. Tomt søk gir tilbake vanlig visning.
-    const q = e.target.value.toLowerCase().trim();
-    document.querySelectorAll('[data-row], .xrow').forEach((r) => {
-      r.hidden = q ? !r.dataset.name.includes(q) : r.hasAttribute('data-hide');
-    });
-    document.querySelectorAll('.ghead').forEach((h) => (h.hidden = q ? true : h.hasAttribute('data-hide')));
-    return;
-  }
-  if (e.target.dataset.input === 'filter') {
-    const q = e.target.value.toLowerCase().trim();
-    document.querySelectorAll('#itemList li').forEach((li) => (li.hidden = q && !li.dataset.name.includes(q)));
-  }
+  const mode = e.target.dataset.input;
+  if (mode === 'countFilter' || mode === 'filter') runSearch(e.target, mode);
 });
 document.addEventListener('pointerover', (e) => {
   if (e.pointerType === 'mouse') showTip(e.target.closest('[data-tip]'), e);
 });
+
+// ---------- Søk ----------
+// Alle ord i søket må finnes i navnet/varenummeret. Treff som starter med søket kommer først.
+function searchScore(name, q) {
+  const terms = q.split(/\s+/).filter(Boolean);
+  if (!terms.every((t) => name.includes(t))) return -1;
+  if (name.startsWith(q)) return 0;
+  if (name.split(/\s+/).some((w) => w.startsWith(terms[0]))) return 1;
+  return 2;
+}
+
+function runSearch(input, mode) {
+  const q = input.value.toLowerCase().trim();
+  if (!q) {
+    // Tomt søk: vis vanlig liste igjen.
+    const pos = input.selectionStart;
+    render();
+    const again = document.querySelector(`[data-input="${mode}"]`);
+    if (again) {
+      again.focus();
+      again.setSelectionRange?.(pos, pos);
+    }
+    return;
+  }
+  if (mode === 'countFilter') {
+    // Flytt treffene (med utfylte felt) inn i en egen resultatliste, resten skjules.
+    const body = document.getElementById('countBody');
+    const results = document.getElementById('countResults');
+    const rows = [...document.querySelectorAll('#countBody [data-row], #countResults [data-row]')];
+    const hits = rows
+      .map((r) => ({ r, score: searchScore(r.dataset.name, q) }))
+      .filter((x) => x.score >= 0)
+      .sort((a, b) => a.score - b.score || a.r.dataset.name.localeCompare(b.r.dataset.name, 'nb'));
+    for (const r of rows) r.hidden = true;
+    for (const { r } of hits) {
+      r.hidden = false;
+      results.appendChild(r);
+    }
+    body.hidden = true;
+    results.hidden = false;
+    document.getElementById('countNoHits').hidden = hits.length > 0;
+    return;
+  }
+  // Varer / Gikk tomt: vis bare treffene, sortert etter hvor godt de passer.
+  const list = document.getElementById('itemList');
+  if (!list) return;
+  const items = [...list.children];
+  const hits = [];
+  for (const li of items) {
+    const score = li.classList.contains('ghead') ? -1 : searchScore(li.dataset.name || '', q);
+    li.hidden = score < 0;
+    if (score >= 0) hits.push({ li, score });
+  }
+  hits.sort((a, b) => a.score - b.score || a.li.dataset.name.localeCompare(b.li.dataset.name, 'nb'));
+  for (const { li } of hits) list.appendChild(li);
+  let none = document.getElementById('noHits');
+  if (!none) {
+    none = document.createElement('p');
+    none.id = 'noHits';
+    none.className = 'pad muted';
+    none.textContent = 'Ingen varer passer søket.';
+    list.after(none);
+  }
+  none.hidden = hits.length > 0;
+}
 
 function showTip(el, e) {
   const tip = document.getElementById('tip');

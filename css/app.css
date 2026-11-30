@@ -220,3 +220,6 @@ details summary { cursor: pointer; color: var(--text-2); font-size: 0.85rem; mar
 /* Telling etter hyppighet */
 .ghead .ghelp { float: right; font-weight: 400; text-transform: none; letter-spacing: 0; }
 .btn.flat { border: 0; border-top: 1px solid var(--line); border-radius: 0; margin: 0; color: var(--brand); background: var(--surface); }
+
+/* Elementer som er skjult (f.eks. av søk) skal alltid være skjult, uansett annen stil. */
+[hidden] { display: none !important; }
