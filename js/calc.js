@@ -334,6 +334,29 @@ export function monthlySpend(state) {
   return map;
 }
 
+// ---------- Forventet lager ved telling ----------
+// Hva bør stå på hylla på en dato? Forrige telling + leveranser etter den − anslått forbruk.
+// En telling på selve datoen holdes utenfor, så forventningen ikke bare speiler det du skrev.
+export function expectedStock(state, sku, date) {
+  const without = { ...state, counts: state.counts.filter((c) => c.date !== date) };
+  const st = itemStats(without, sku, date);
+  if (!st.lastPoint) return null;
+  const arrived = st.arrivals
+    .filter((a) => a.date > st.lastPoint.date && a.date <= date)
+    .map((a) => {
+      const o = state.orders.find((x) => x.date === a.orderDate && x.lines.some((l) => l.sku === sku));
+      return { ...a, confirmed: !!o?.receivedDate, orderId: o?.id };
+    });
+  return { qty: st.stockNow, base: st.lastPoint, arrived, onTheWay: st.onTheWay };
+}
+
+// Ordrer som trolig har kommet, men der levering ikke er bekreftet (bare nylige, så gamle ordrer ikke maser).
+export function unconfirmedDeliveries(state, today = todayISO(), maxAgeDays = 14) {
+  return state.orders
+    .filter((o) => !o.receivedDate && o.date >= addDays(today, -maxAgeDays) && o.date <= today)
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
 // ---------- Hvor ofte varen bestilles ----------
 // Teller hvor mange av ordrene (innenfor historikken) varen var med i.
 export function orderFrequency(state, today = todayISO()) {

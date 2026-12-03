@@ -223,3 +223,7 @@ details summary { cursor: pointer; color: var(--text-2); font-size: 0.85rem; mar
 
 /* Elementer som er skjult (f.eks. av søk) skal alltid være skjult, uansett annen stil. */
 [hidden] { display: none !important; }
+
+/* Forventet lager i tellingen */
+.expect { margin-top: 4px; padding: 4px 8px; border-radius: 8px; background: var(--info-soft); }
+.expect .link { margin-left: 6px; }

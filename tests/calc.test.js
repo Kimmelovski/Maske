@@ -179,3 +179,22 @@ test('vare kjøpt én gang og ikke talt foreslås ikke', () => {
   assert.equal(rec.qty, 0);
   assert.equal(rec.reason, 'sjelden');
 });
+
+test('forventet lager ved telling tar med leveranser siden forrige telling', async () => {
+  const { expectedStock, unconfirmedDeliveries } = await import('../js/calc.js');
+  // Talt 2 den 01.10, brukt 3 på 21 dager. Ny ordre 22.10 på 4, bekreftet levert 23.10.
+  const s = base({
+    orders: [order('a', '2026-10-01', 4), order('b', '2026-10-22', 4, 100, '2026-10-23')],
+    counts: [{ date: '2026-10-01', entries: { 1: 1 } }, { date: '2026-10-22', entries: { 1: 2 } }, { date: '2026-11-12', entries: { 1: 99 } }],
+  });
+  const ex = expectedStock(s, '1', '2026-11-12'); // tellingen 12.11 (99) skal ikke påvirke
+  assert.equal(ex.base.date, '2026-10-22');
+  assert.equal(ex.arrived.length, 1);
+  assert.equal(ex.arrived[0].confirmed, true);
+  // 2 + 4 − 3/21 per dag × 21 dager = 3
+  assert.ok(Math.abs(ex.qty - 3) < 1e-9);
+  assert.deepEqual(unconfirmedDeliveries(s, '2026-10-25').map((o) => o.id), []);
+  s.orders[1].receivedDate = null;
+  assert.deepEqual(unconfirmedDeliveries(s, '2026-10-25').map((o) => o.id), ['b']);
+  assert.deepEqual(unconfirmedDeliveries(s, '2026-12-25').map((o) => o.id), []); // for gammel
+});

@@ -16,6 +16,8 @@ import {
   closedPeriodsBetween,
   orderFrequency,
   frequencyTier,
+  expectedStock,
+  unconfirmedDeliveries,
 } from './calc.js';
 import { CATEGORIES, guessCategory } from './categories.js';
 import { barChart, lineChart } from './charts.js';
@@ -222,6 +224,18 @@ const views = {
       <h1>Oversikt</h1>
       ${noCounts ? `<div class="card info"><b>Tips:</b> Tell lageret før neste bestilling. Da kan appen regne ut faktisk forbruk i stedet for å anslå det fra bestillingene. <button class="btn small" data-act="go" data-to="#/telling">Start telling</button></div>` : ''}
       ${backupDays == null || backupDays > 30 ? `<div class="card warnbox">Dataene ligger bare på denne telefonen. ${backupDays == null ? 'Du har ikke tatt sikkerhetskopi ennå.' : `Siste sikkerhetskopi er ${backupDays} dager gammel.`} <button class="btn small" data-act="backup">Ta sikkerhetskopi</button></div>` : ''}
+      ${unconfirmedDeliveries(state)
+        .map(
+          (o) => `<div class="card info">
+            <b>Har varene kommet?</b> Ordre ${esc(o.id)} bestilt ${fmtDate(o.date)} (${o.lines.length} varer).
+            <div class="row gap">
+              <button class="btn small primary" data-act="receivedToday" data-id="${esc(o.id)}">Ja, i dag</button>
+              <button class="btn small" data-act="receivedToday" data-id="${esc(o.id)}" data-date="${addDays(todayISO(), -1)}">I går</button>
+              <button class="btn small" data-act="go" data-to="#/ordre/${encodeURIComponent(o.id)}">Annen dato</button>
+            </div>
+          </div>`
+        )
+        .join('')}
       ${nextHtml}
       ${closedSoon
         .map((p) => `<div class="card info small">🏖 <b>${esc(p.label || 'Stengt')}</b> ${fmtDate(p.from)}–${fmtDate(p.to)}. Forslagene regner ikke med forbruk i den perioden.</div>`)
@@ -277,6 +291,19 @@ const views = {
     const n = (it) => freq.bySku[it.sku]?.count || 0;
     const sortMode = state.settings.countSort || 'hyppighet';
 
+    // Forventet lager: forrige telling/tomt + det som har kommet siden − anslått forbruk.
+    const expectedHtml = (it) => {
+      const ex = expectedStock(state, it.sku, ui.countDate);
+      if (!ex) return '';
+      const parts = [`${ex.base.qty <= 0 ? 'tomt' : qtyText(it, ex.base.qty)} ${fmtDate(ex.base.date).slice(0, 5)}`];
+      for (const a of ex.arrived) parts.push(`+${fmtNum(a.qty)} kom ${fmtDate(a.date).slice(0, 5)}${a.confirmed ? '' : '*'}`);
+      const unconfirmed = ex.arrived.some((a) => !a.confirmed);
+      const q = Math.round(ex.qty * 2) / 2; // halve enheter holder som forslag
+      return `<div class="expect small">Ventet ca. <b>${qtyText(it, q)}</b> <span class="muted">(${parts.join(', ')} − forbruk)</span>
+        <button class="link small" data-act="useExpected" data-sku="${esc(it.sku)}" data-qty="${q}">Stemmer</button>
+        ${unconfirmed ? '<div class="muted small">* levering ikke bekreftet, regnet med etter vanlig leveringstid</div>' : ''}</div>`;
+    };
+
     const row = (it, core, hide = false) => {
       const st = itemStats(state, it.sku);
       const prev = st.counts.filter((c) => c.date < ui.countDate).pop();
@@ -295,6 +322,7 @@ const views = {
         <div class="crow ${v != null ? 'done' : ''}" data-row="${esc(it.sku)}" data-name="${esc((it.name + ' ' + it.sku).toLowerCase())}" ${core ? 'data-core' : ''} ${hide ? 'hidden data-hide' : ''}>
           <div class="cname"><b>${esc(it.name)}</b>
             <div class="muted small">i ${n(it)} av ${freq.total} ordrer · forrige telling: ${prev ? `${qtyText(it, prev.qty)} (${fmtDate(prev.date)})` : 'ingen'}</div>
+            ${expectedHtml(it)}
           </div>
           <div class="cinputs">${inputs}</div>
         </div>`;
@@ -823,6 +851,19 @@ const actions = {
     ui.showZero = !ui.showZero;
     render();
   },
+  useExpected(el) {
+    const row = el.closest('[data-row]');
+    const it = state.items[el.dataset.sku];
+    const q = Number(el.dataset.qty);
+    const whole = row.querySelector('[data-part="whole"]');
+    const rest = row.querySelector('[data-part="rest"]');
+    if (rest && it.perUnit) {
+      const w = Math.floor(q + 1e-9);
+      whole.value = w;
+      rest.value = Math.round((q - w) * it.perUnit);
+    } else whole.value = String(q).replace('.', ',');
+    changes.count(whole);
+  },
   toggleExcluded() {
     ui.showExcluded = !ui.showExcluded;
     render();
@@ -865,7 +906,8 @@ const actions = {
   },
   receivedToday(el) {
     const o = state.orders.find((x) => x.id === el.dataset.id);
-    if (o) o.receivedDate = todayISO();
+    if (o) o.receivedDate = el.dataset.date || todayISO();
+    toast('Levering registrert. Tellingen regner nå med disse varene.');
     commit();
   },
   deleteOrder(el) {
